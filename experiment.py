@@ -46,7 +46,10 @@ from .game_parameters import (
     NUM_ROUNDS,
     COLLECTION_CHANCE,
     FUEL_PER_MOVE,
+    FORAGER_INITIAL_ENDOWMENT,
+    FORAGER_MAX_VISIBILITY_INVESTMENT,
 )
+from .custom_pages import FuelInvestmentPage
 from .variable_handler import VariableHandler
 from .helper_classes import World
 
@@ -278,15 +281,23 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
 class ForagerTrial(RateTrialMixin, ImitationChainTrial):
     time_estimate = 320
     accumulate_answers = True
+    fuel_investment_label = "fuel-investment"
+    max_visible_area = 81
 
     with open("./static/map0.json") as f:
         coins = json.load(f)
 
     def show_trial(self, experiment, participant):
+        current_fuel = self.initialize_fuel(participant)
         return join([
-            InfoPage(
-                "This is the fuel investment page",
-                time_estimate=self.time_estimate,
+            FuelInvestmentPage(
+                label=self.fuel_investment_label,
+                current_fuel=current_fuel,
+                max_investment=FORAGER_MAX_VISIBILITY_INVESTMENT,
+                time_estimate=10,
+            ),
+            CodeBlock(
+                lambda participant: self.save_visibility_investment(participant),
             ),
             ModularPage(
                 label="locations",
@@ -307,12 +318,245 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
                     context=self.context,
                 ),
                 time_estimate=self.time_estimate,
-            )
+            ),
+            PageMaker(
+                lambda participant: self.make_visibility_verification_page(participant),
+                time_estimate=10,
+            ),
+            PageMaker(
+                lambda participant: self.make_visibility_map_preview_page(participant),
+                time_estimate=10,
+            ),
         ])
 
+    def initialize_fuel(self, participant):
+        if not participant.var.has("forager_fuel"):
+            participant.var.set("forager_fuel", FORAGER_INITIAL_ENDOWMENT)
+
+        trial_vars = participant.current_trial.vars
+
+        if "starting_fuel" not in trial_vars:
+            current_fuel = int(participant.var.forager_fuel)
+            trial_vars["starting_fuel"] = current_fuel
+            trial_vars["current_fuel"] = current_fuel
+            trial_vars["visibility_investment"] = 0
+
+        return int(trial_vars["starting_fuel"])
+
+    def save_visibility_investment(self, participant):
+        investment = None
+
+        for answers in reversed(participant.answer_accumulators):
+            if self.fuel_investment_label in answers:
+                investment = answers[self.fuel_investment_label]
+                break
+
+        if investment is None:
+            raise ValueError(
+                f"Could not find '{self.fuel_investment_label}' in participant.answer_accumulators. "
+                f"Current answer_accumulators: {participant.answer_accumulators}"
+            )
+
+        investment = int(investment)
+
+        current_fuel = int(participant.current_trial.vars["current_fuel"])
+        max_allowed = min(current_fuel, FORAGER_MAX_VISIBILITY_INVESTMENT)
+
+        if investment < 0 or investment > max_allowed:
+            raise ValueError(
+                f"Invalid visibility investment {investment}; expected 0-{max_allowed}."
+            )
+
+        remaining_fuel = current_fuel - investment
+
+        participant.current_trial.vars["visibility_investment"] = investment
+        participant.current_trial.vars["current_fuel"] = remaining_fuel
+        participant.var.set("forager_fuel", remaining_fuel)
+
+        logger.info(
+            f"Saved visibility investment: investment={investment}, "
+            f"starting_fuel={current_fuel}, remaining_fuel={remaining_fuel}"
+        )
+
+    def get_visibility_stats(self, participant):
+        trial_vars = participant.current_trial.vars
+
+        invested_fuel = int(trial_vars.get("visibility_investment", 0))
+        max_investment_fuel = int(FORAGER_MAX_VISIBILITY_INVESTMENT)
+
+        investment_percentage = invested_fuel / max_investment_fuel
+        computed_visible_area = self.max_visible_area * investment_percentage
+
+        return {
+            "invested_fuel": invested_fuel,
+            "max_investment_fuel": max_investment_fuel,
+            "investment_percentage": investment_percentage,
+            "computed_visible_area": computed_visible_area,
+        }
+
+    def make_visibility_verification_page(self, participant):
+        stats = self.get_visibility_stats(participant)
+
+        invested_fuel = stats["invested_fuel"]
+        max_investment_fuel = stats["max_investment_fuel"]
+        investment_percentage = stats["investment_percentage"]
+        computed_visible_area = stats["computed_visible_area"]
+
+        html = f"""
+        <h3>Visibility Investment Check</h3>
+
+        <p>This page is only for testing whether the fuel investment value was passed correctly.</p>
+
+        <hr>
+
+        <p><strong>Invested fuel received from previous page:</strong> {invested_fuel}</p>
+        <p><strong>Maximum investment fuel:</strong> {max_investment_fuel}</p>
+        <p><strong>Investment percentage:</strong> {investment_percentage:.0%}</p>
+
+        <hr>
+
+        <p><strong>Maximum visible area:</strong> {self.max_visible_area}</p>
+        <p><strong>Computed visible area:</strong> {computed_visible_area:.1f}</p>
+
+        <hr>
+
+        <p>
+            Formula used:
+            <code>computed_visible_area = max_visible_area * invested_fuel / max_investment_fuel</code>
+        </p>
+        """
+
+        return InfoPage(
+            Markup(html),
+            time_estimate=10,
+        )
+
+    def make_visibility_map_preview_page(self, participant):
+        stats = self.get_visibility_stats(participant)
+
+        invested_fuel = stats["invested_fuel"]
+        investment_percentage = stats["investment_percentage"]
+        computed_visible_area = stats["computed_visible_area"]
+
+        map_width = 11
+        map_height = 11
+        total_area = map_width * map_height
+
+        center_x = map_width // 2
+        center_y = map_height // 2
+
+        # Convert visible area into an approximate square radius.
+        # For now we use square visibility because it is easier to debug on a grid.
+        visible_tiles = int(round(computed_visible_area))
+        visible_tiles = max(0, min(visible_tiles, total_area))
+
+        visible_side_length = int(round(visible_tiles ** 0.5))
+        visible_side_length = max(1, min(visible_side_length, min(map_width, map_height)))
+
+        visible_radius = visible_side_length // 2
+
+        cells = []
+        actual_visible_tiles = 0
+
+        for y in range(map_height):
+            for x in range(map_width):
+                is_forager = x == center_x and y == center_y
+
+                is_visible = (
+                        abs(x - center_x) <= visible_radius
+                        and abs(y - center_y) <= visible_radius
+                )
+
+                if is_visible:
+                    actual_visible_tiles += 1
+
+                if is_forager:
+                    cell_html = """
+                    <div class="map-cell visible-cell forager-cell">
+                        <img src="/static/forager.png" class="forager-icon">
+                    </div>
+                    """
+                elif is_visible:
+                    cell_html = '<div class="map-cell visible-cell"></div>'
+                else:
+                    cell_html = '<div class="map-cell hidden-cell"></div>'
+
+                cells.append(cell_html)
+
+        grid_html = "".join(cells)
+
+        html = f"""
+        <h3>Visibility Map Preview</h3>
+
+        <p>This is a temporary preview of the forager's visible area.</p>
+
+        <hr>
+
+        <p><strong>Invested fuel:</strong> {invested_fuel}</p>
+        <p><strong>Investment percentage:</strong> {investment_percentage:.0%}</p>
+        <p><strong>Target visible area:</strong> {computed_visible_area:.1f} / {self.max_visible_area}</p>
+        <p><strong>Approximate visible side length:</strong> {visible_side_length}</p>
+        <p><strong>Actual visible tiles shown:</strong> {actual_visible_tiles} / {total_area}</p>
+
+        <div style="
+            display: grid;
+            grid-template-columns: repeat({map_width}, 36px);
+            grid-template-rows: repeat({map_height}, 36px);
+            gap: 3px;
+            margin-top: 20px;
+            margin-bottom: 20px;
+        ">
+            {grid_html}
+        </div>
+
+        <style>
+            .map-cell {{
+                width: 36px;
+                height: 36px;
+                border: 1px solid #999;
+                box-sizing: border-box;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }}
+
+            .visible-cell {{
+                background-color: #ffd966;
+            }}
+
+            .hidden-cell {{
+                background-color: #444;
+            }}
+
+            .forager-cell {{
+                background-color: #f6b26b;
+                border: 2px solid #cc0000;
+            }}
+
+            .forager-icon {{
+                width: 28px;
+                height: 28px;
+                object-fit: contain;
+            }}
+        </style>
+
+        <p>
+            Yellow tiles = visible area<br>
+            Dark tiles = hidden area<br>
+            Forager icon = current forager position
+        </p>
+        """
+
+        return InfoPage(
+            Markup(html),
+            time_estimate=10,
+        )
+
     def format_answer(self, raw_answer, **kwargs):
-        answer = raw_answer['locations']
-        return answer
+        return {}
+    # def format_answer(self, raw_answer, **kwargs):
+    #     answer = raw_answer['locations']
+    #     return answer
 
 
 ##########################################################################################
@@ -372,7 +616,8 @@ class Exp(psynet.experiment.Experiment):
         CodeBlock(
             lambda participant: participant.var.set(
                 "participant_group",
-                RNG.choice(POWER_ROLES),
+                # RNG.choice(POWER_ROLES),
+                "forager",
             )
         ),
         # Start the game with trial maker
