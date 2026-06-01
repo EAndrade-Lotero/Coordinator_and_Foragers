@@ -129,11 +129,31 @@
 
             const zoneRect = dropZone.getBoundingClientRect();
 
-            const x = e.clientX - zoneRect.left - avatar.offsetWidth / 2;
-            const y = e.clientY - zoneRect.top - avatar.offsetHeight / 2;
+            const x =
+                e.clientX
+                - zoneRect.left
+                - dropZone.clientLeft
+                - avatar.offsetWidth / 2;
 
-            const clampedX = Math.max(0, Math.min(x, zoneRect.width - avatar.offsetWidth));
-            const clampedY = Math.max(0, Math.min(y, zoneRect.height - avatar.offsetHeight));
+            const y =
+                e.clientY
+                - zoneRect.top
+                - dropZone.clientTop
+                - avatar.offsetHeight / 2;
+
+            const maxX = dropZone.clientWidth - avatar.offsetWidth;
+            const maxY = dropZone.clientHeight - avatar.offsetHeight;
+
+            const clampedX = Math.max(0, Math.min(x, maxX));
+            const clampedY = Math.max(0, Math.min(y, maxY));
+
+<!--            const zoneRect = dropZone.getBoundingClientRect();-->
+
+<!--            const x = e.clientX - zoneRect.left - avatar.offsetWidth / 2;-->
+<!--            const y = e.clientY - zoneRect.top - avatar.offsetHeight / 2;-->
+
+<!--            const clampedX = Math.max(0, Math.min(x, zoneRect.width - avatar.offsetWidth));-->
+<!--            const clampedY = Math.max(0, Math.min(y, zoneRect.height - avatar.offsetHeight));-->
 
             dropZone.appendChild(avatar);
             avatar.style.position = "absolute";
@@ -146,19 +166,65 @@
         function getPositions() {
             const res = [];
 
+            const worldWidth = Number({{ config.world_width }});
+            const worldHeight = Number({{ config.world_height }});
+
+            const maxDragX = dropZone.clientWidth - 80;
+            const maxDragY = dropZone.clientHeight - 80;
+
             avatars.forEach(a => {
                 const placed = a.parentElement === dropZone;
 
+                if (!placed) {
+                    res.push({
+                        id: a.id,
+                        placed: false,
+                        x: null,
+                        y: null
+                    });
+                    return;
+                }
+
+                const pixelX = parseFloat(a.style.left || "0");
+                const pixelY = parseFloat(a.style.top || "0");
+
+                const worldX = Math.round(
+                    pixelX / maxDragX * (worldWidth - 1)
+                );
+
+                const worldY = Math.round(
+                    pixelY / maxDragY * (worldHeight - 1)
+                );
+
                 res.push({
                     id: a.id,
-                    placed: placed,
-                    x: placed ? parseFloat(a.style.left || "0") : null,
-                    y: placed ? parseFloat(a.style.top || "0") : null
+                    placed: true,
+                    x: worldX,
+                    y: worldY,
+                    pixel_x: pixelX,
+                    pixel_y: pixelY
                 });
             });
 
             return res;
         }
+
+<!--        function getPositions() {-->
+<!--            const res = [];-->
+
+<!--            avatars.forEach(a => {-->
+<!--                const placed = a.parentElement === dropZone;-->
+
+<!--                res.push({-->
+<!--                    id: a.id,-->
+<!--                    placed: placed,-->
+<!--                    x: placed ? parseFloat(a.style.left || "0") : null,-->
+<!--                    y: placed ? parseFloat(a.style.top || "0") : null-->
+<!--                });-->
+<!--            });-->
+
+<!--            return res;-->
+<!--        }-->
 
         function updateDebug() {
             if (debugBox) {

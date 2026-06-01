@@ -1,0 +1,100 @@
+{% macro round_summary(config) %}
+
+<style>
+.round-summary-root {
+    max-width: 560px;
+    margin: 20px auto;
+    padding: 24px;
+    background: #f7f9fc;
+    border: 1px solid #d9e2f2;
+    border-radius: 12px;
+    text-align: left;
+}
+
+.round-summary-root h2 {
+    margin-top: 0;
+    text-align: center;
+}
+
+.round-summary-root h3 {
+    margin-top: 20px;
+    margin-bottom: 10px;
+}
+
+.round-summary-root p {
+    margin: 8px 0;
+}
+
+.round-summary-root hr {
+    margin: 20px 0;
+    border: 0;
+    border-top: 1px solid #d9e2f2;
+}
+</style>
+
+<div class="round-summary-root">
+    <h2>Round Summary</h2>
+
+    <h3>Exploration Setup</h3>
+
+    <p>
+        <strong>Starting position:</strong>
+        {{ config.assigned_position }}
+    </p>
+
+    <p>
+        <strong>Visible region:</strong>
+        {{ config.visible_side_length }} × {{ config.visible_side_length }}
+    </p>
+
+    <hr>
+
+    <h3>Fuel Use</h3>
+
+    <p>
+        <strong>Starting fuel:</strong>
+        100%
+    </p>
+
+    <p>
+        <strong>Spent on visibility:</strong>
+        {{ config.visibility_cost_percent }}%
+        ({{ config.invested_fuel_units }} / {{ config.starting_fuel_units }} investment units)
+    </p>
+
+    <p>
+        <strong>Fuel available for movement:</strong>
+        {{ config.initial_movement_fuel_percent }}%
+    </p>
+
+    <p>
+        <strong>Spent while moving:</strong>
+        {{ config.movement_fuel_spent_percent }}%
+    </p>
+
+    <p>
+        <strong>Fuel remaining at end:</strong>
+        {{ config.final_fuel_percent }}%
+    </p>
+
+    <hr>
+
+    <h3>Foraging Outcome</h3>
+
+    <p>
+        <strong>Tiles moved:</strong>
+        {{ config.steps_taken }}
+    </p>
+
+    <p>
+        <strong>Coins collected:</strong>
+        {{ config.coins_collected }}
+    </p>
+
+    <p>
+        <strong>Final position:</strong>
+        {{ config.final_position }}
+    </p>
+</div>
+
+{% endmacro %}
