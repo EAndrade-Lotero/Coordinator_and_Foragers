@@ -20,7 +20,7 @@ from psynet.modular_page import (
     ModularPage,
     PushButtonControl,
     Control,
-    Prompt,
+    Prompt, NullControl,
 )
 from psynet.utils import get_logger
 from psynet.trial.create_and_rate import CreateAndRateTrialMakerMixin
@@ -49,9 +49,29 @@ from .game_parameters import (
 )
 from .variable_handler import VariableHandler
 from .helper_classes import World
+from .linearQ import TilesQ
 
 logger = get_logger()
 variable_handler = VariableHandler()
+
+max_distance = ((WORLD_WIDTH**2 + WORLD_HEIGHT**2)**0.5)
+num_actions = 1 # dummy action
+state_scales = [
+    {'min':0.0, 'max':1.0}, # commission rate
+    {'min':0.0, 'max':10.0}, # investment amount
+    {'min':0.0, 'max':max_distance}, # min_distance_forage1
+    {'min':0.0, 'max':max_distance}, # min_distance_forage2
+]
+tiles_parameters = {
+    'numDims': 4,
+    'numTilings': 6,
+    'numTiles': [8, 8, 8, 8],
+    'scaleFactors':state_scales,
+    'maxSize':4096,
+    'alpha':0.1,
+    'num_actions': num_actions
+}
+reward_approximator_path = './reward_approximator.pkl' # HOW TO DEPLOY THIS IN REAL TIME FOR ALL PARTICIPANTS?
 
 ##########################################################################################
 # Prompt
@@ -206,6 +226,7 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
 
     time_estimate = 320
     accumulate_answers = True
+    reward_approximator = TilesQ(parameters=tiles_parameters)
 
     def show_trial(self, experiment, participant):
         return join([
@@ -254,6 +275,10 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
                     f"{self.get_value_from_last_answer()}",
                     time_estimate=5
                 ),
+                InfoPage(
+                    f"{self.get_estimated_reward()}",
+                    time_estimate=5
+                ),
             ]
             for i in range(NUM_ROUNDS)
         ]
@@ -272,6 +297,26 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
                 return answers[-1]
         return "Hang tight!"
 
+    def get_estimated_reward(self):
+        self.reward_approximator.load(reward_approximator_path)
+        commission_rate = self.participant.current_trial.definition['commission']
+        investment_amount = self.get_investment()
+        min_distances = self.get_min_distances()
+        state = (commission_rate, investment_amount, *min_distances)
+        reward = self.reward_approximator.predict(state, 0)
+        return reward
+
+    def get_min_distances(self):
+        coordinates = self.get_coordinates() # Adapt according to code
+        min_distances = [10, 10] # calculate
+        return min_distances
+
+    def get_coordinates(self):
+        pass
+
+    def get_investment(self):
+        return 5
+
 ##########################################################################################
 # Forager Trial
 ##########################################################################################
@@ -285,9 +330,10 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
     def show_trial(self, experiment, participant):
         return join([
             InfoPage(
-                "This is the fuel investment page",
+                f"The commission rate is {self.definition['commission']}",
                 time_estimate=self.time_estimate,
             ),
+            #### Here the rounds
             ModularPage(
                 label="locations",
                 prompt="This harvests the coins",
@@ -307,8 +353,23 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
                     context=self.context,
                 ),
                 time_estimate=self.time_estimate,
-            )
+            ),
+            ModularPage(
+                label="reward",
+                prompt=Markup(
+                    f"Your reward, based on a commission rate of {self.definition['commission']}"
+                    f"is the following: {self.get_round_reward()}"
+                ),
+                control=NullControl(),
+                time_estimate=self.time_estimate,
+            ),
+            ### End of round is here
         ])
+
+    def get_round_reward(self):
+        # Forager: number of coins * (1 - commission)
+        # Coordinator: commission * (total_coins / (2 * distance to closest coin)) + (total_coins / (2 * distance to closest coin))
+        pass
 
     def format_answer(self, raw_answer, **kwargs):
         answer = raw_answer['locations']
