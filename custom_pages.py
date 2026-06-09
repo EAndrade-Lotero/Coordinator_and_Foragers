@@ -85,25 +85,25 @@ class SliderSettingPage(ModularPage):
         return None
 
 
-class FuelInvestmentPage(ModularPage):
+class CoinInvestmentPage(ModularPage):
     def __init__(
             self,
             label: str,
-            current_fuel: int,
+            current_coins: int,
             max_investment: int,
             time_estimate: float,
     ) -> None:
-        self.current_fuel = int(current_fuel)
+        self.current_coins = int(current_coins)
         self.max_investment = int(max_investment)
-        self.allowed_max = min(self.current_fuel, self.max_investment)
+        self.allowed_max = min(self.current_coins, self.max_investment)
 
         super().__init__(
             label=label,
             prompt=Prompt(
                 text=Markup(
                     f"""
-                    <p>Your current fuel is <strong>{self.current_fuel}</strong>.</p>
-                    <p>Choose how much fuel to invest in visibility for this round.</p>
+                    <p>Your current coins are <strong>{self.current_coins}</strong>.</p>
+                    <p>Choose how many coins to invest in visibility for this round.</p>
                     """
                 ),
             ),
@@ -112,7 +112,7 @@ class FuelInvestmentPage(ModularPage):
                 min_value=0,
                 max_value=self.allowed_max,
                 n_steps=max(1, self.allowed_max),
-                right_label="fuel",
+                right_label="coins",
             ),
             time_estimate=time_estimate
         )
@@ -122,7 +122,7 @@ class FuelInvestmentPage(ModularPage):
             investment = int(float(raw_answer))
             if investment < 0:
                 return "INVALID_RESPONSE"
-            if investment > self.current_fuel:
+            if investment > self.current_coins:
                 return "INVALID_RESPONSE"
             if investment > self.max_investment:
                 return "INVALID_RESPONSE"
@@ -133,9 +133,12 @@ class FuelInvestmentPage(ModularPage):
     def validate(self, response, **kwargs) -> Union[FailedValidation, None]:
         if response.answer == "INVALID_RESPONSE":
             return FailedValidation(
-                f"Investment must be between 0 and {self.allowed_max} fuel."
+                f"Investment must be between 0 and {self.allowed_max} coins."
             )
         return None
+
+
+FuelInvestmentPage = CoinInvestmentPage
 
 
 class SatisfactionPage(ModularPage):

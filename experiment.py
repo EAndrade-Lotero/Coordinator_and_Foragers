@@ -20,7 +20,7 @@ from psynet.modular_page import (
     ModularPage,
     PushButtonControl,
     Control,
-    Prompt,
+    Prompt, NullControl,
 )
 from psynet.utils import get_logger
 from psynet.trial.create_and_rate import CreateAndRateTrialMakerMixin
@@ -46,15 +46,35 @@ from .game_parameters import (
     NUM_ROUNDS,
     COLLECTION_CHANCE,
     FUEL_PER_MOVE,
-    FORAGER_INITIAL_ENDOWMENT,
+    FORAGER_INITIAL_COINS,
     FORAGER_MAX_VISIBILITY_INVESTMENT,
 )
-from .custom_pages import FuelInvestmentPage
+from .custom_pages import CoinInvestmentPage
 from .variable_handler import VariableHandler
 from .helper_classes import World
+from .linearQ import TilesQ
 
 logger = get_logger()
 variable_handler = VariableHandler()
+
+max_distance = ((WORLD_WIDTH**2 + WORLD_HEIGHT**2)**0.5)
+num_actions = 1 # dummy action
+state_scales = [
+    {'min':0.0, 'max':1.0}, # commission rate
+    {'min':0.0, 'max':10.0}, # investment amount
+    {'min':0.0, 'max':max_distance}, # min_distance_forage1
+    {'min':0.0, 'max':max_distance}, # min_distance_forage2
+]
+tiles_parameters = {
+    'numDims': 4,
+    'numTilings': 6,
+    'numTiles': [8, 8, 8, 8],
+    'scaleFactors':state_scales,
+    'maxSize':4096,
+    'alpha':0.1,
+    'num_actions': num_actions
+}
+reward_approximator_path = './reward_approximator.pkl' # HOW TO DEPLOY THIS IN REAL TIME FOR ALL PARTICIPANTS?
 
 ##########################################################################################
 # Prompt
@@ -92,8 +112,13 @@ class RoundSummaryPrompt(Prompt):
         assigned_position,
         visible_side_length: int,
         visibility_cost_percent: int,
-        invested_fuel_units: int,
-        starting_fuel_units: int,
+        invested_coin_units: int,
+        starting_coin_units: int,
+        coins_after_investment: int,
+        commission_rate: float,
+        tax_paid: int,
+        net_collected: int,
+        ending_coin_units: int,
         initial_movement_fuel_percent: float,
         movement_fuel_spent_percent: float,
         final_fuel_percent: float,
@@ -107,8 +132,13 @@ class RoundSummaryPrompt(Prompt):
         self.visible_side_length = visible_side_length
 
         self.visibility_cost_percent = visibility_cost_percent
-        self.invested_fuel_units = invested_fuel_units
-        self.starting_fuel_units = starting_fuel_units
+        self.invested_coin_units = invested_coin_units
+        self.starting_coin_units = starting_coin_units
+        self.coins_after_investment = coins_after_investment
+        self.commission_rate = commission_rate
+        self.tax_paid = tax_paid
+        self.net_collected = net_collected
+        self.ending_coin_units = ending_coin_units
 
         self.initial_movement_fuel_percent = initial_movement_fuel_percent
         self.movement_fuel_spent_percent = movement_fuel_spent_percent
@@ -274,6 +304,7 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
 
     time_estimate = 320
     accumulate_answers = True
+    reward_approximator = TilesQ(parameters=tiles_parameters)
 
     def show_trial(self, experiment, participant):
         return join([
@@ -318,6 +349,10 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
                     f"{self.get_value_from_last_answer()}",
                     time_estimate=5
                 ),
+                InfoPage(
+                    f"{self.get_estimated_reward()}",
+                    time_estimate=5
+                ),
             ]
             for i in range(NUM_ROUNDS)
         ]
@@ -336,27 +371,65 @@ class CoordinatorTrial(CreateTrialMixin, ImitationChainTrial):
                 return answers[-1]
         return "Hang tight!"
 
+    def get_estimated_reward(self):
+        self.reward_approximator.load(reward_approximator_path)
+        commission_rate = self.participant.current_trial.definition['commission']
+        investment_amount = self.get_investment()
+        min_distances = self.get_min_distances()
+        state = (commission_rate, investment_amount, *min_distances)
+        reward = self.reward_approximator.predict(state, 0)
+        return reward
+
+    def get_min_distances(self):
+        coordinates = self.get_coordinates() # Adapt according to code
+        min_distances = [10, 10] # calculate
+        return min_distances
+
+    def get_coordinates(self):
+        pass
+
+    def get_investment(self):
+        return 5
+
 ##########################################################################################
 # Forager Trial
 ##########################################################################################
 class ForagerTrial(RateTrialMixin, ImitationChainTrial):
     time_estimate = 320
     accumulate_answers = True
-    fuel_investment_label = "fuel-investment"
+    visibility_investment_label = "visibility-investment"
     max_visible_radius = ForagingControl.MAX_VISIBLE_RADIUS
 
     with open("./static/map0.json") as f:
         coins = json.load(f)
 
     def show_trial(self, experiment, participant):
-        current_fuel = self.initialize_fuel(participant)
+        current_coins = self.initialize_coins(participant)
 
         return join([
+            InfoPage(
+                Markup(
+                    f"""
+                    <h3>Current commission rate</h3>
+                    <p>
+                        The commission rate is
+                        <strong>{self.definition['commission']}</strong>
+                        ({round(self.get_commission_rate() * 100)}%).
+                    </p>
+                    <p>
+                        This rate is applied only to the coins you collect in
+                        this round. Your existing coins are not taxed.
+                    </p>
+                    """
+                ),
+                time_estimate=5,
+            ),
+
             self.make_creation_debug_page(),
 
-            FuelInvestmentPage(
-                label=self.fuel_investment_label,
-                current_fuel=current_fuel,
+            CoinInvestmentPage(
+                label=self.visibility_investment_label,
+                current_coins=current_coins,
                 max_investment=FORAGER_MAX_VISIBILITY_INVESTMENT,
                 time_estimate=10,
             ),
@@ -366,15 +439,47 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
             ),
             PageMaker(
                 lambda participant: self.make_foraging_page_after_investment(participant),
-                time_estimate=self.time_estimate,
+                time_estimate=10,
             ),
             PageMaker(
                 lambda participant: self.make_round_summary_page(participant),
                 time_estimate=10,
             ),
+            # PageMaker(
+            #     lambda participant: self.make_reward_page(participant),
+            #     time_estimate=5,
+            # ),
         ])
 
+    def get_round_reward(self):
+        # Forager: number of coins * (1 - commission)
+        # Coordinator: commission * (total_coins / (2 * distance to closest coin)) + (total_coins / (2 * distance to closest coin))
+        if "forager_round_outcome" not in self.vars:
+            raise ValueError(
+                "Cannot calculate round reward before forager_round_outcome "
+                "has been saved."
+            )
+        return int(self.vars["forager_round_outcome"]["net_collected"])
 
+    def get_commission_rate(self):
+        return float(self.definition.get("commission", 0.5))
+
+    def make_reward_page(self, participant):
+        return ModularPage(
+            label="reward",
+            prompt=Markup(
+                f"""
+                <p>
+                    Your reward, based on a commission rate of
+                    <strong>{self.definition['commission']}</strong>,
+                    is the following:
+                </p>
+                <p><strong>{self.get_round_reward()} coins</strong></p>
+                """
+            ),
+            control=NullControl(),
+            time_estimate=5,
+        )
 
     def get_foraging_result(self, participant):
         for answers in reversed(participant.answer_accumulators):
@@ -472,68 +577,68 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
 
         return forager_id, assigned_positions, position_rounds
 
-    def initialize_fuel(self, participant):
-        if not participant.var.has("forager_fuel"):
-            participant.var.set("forager_fuel", FORAGER_INITIAL_ENDOWMENT)
+    def initialize_coins(self, participant):
+        if not participant.var.has("forager_coins"):
+            participant.var.set("forager_coins", FORAGER_INITIAL_COINS)
 
         trial_vars = participant.current_trial.vars
 
-        if "starting_fuel" not in trial_vars:
-            current_fuel = int(participant.var.forager_fuel)
-            trial_vars["starting_fuel"] = current_fuel
-            trial_vars["current_fuel"] = current_fuel
+        if "starting_coins" not in trial_vars:
+            current_coins = int(participant.var.forager_coins)
+            trial_vars["starting_coins"] = current_coins
+            trial_vars["current_coins"] = current_coins
             trial_vars["visibility_investment"] = 0
 
-        return int(trial_vars["starting_fuel"])
+        return int(trial_vars["starting_coins"])
 
     def save_visibility_investment(self, participant):
         investment = None
 
         for answers in reversed(participant.answer_accumulators):
-            if self.fuel_investment_label in answers:
-                investment = answers[self.fuel_investment_label]
+            if self.visibility_investment_label in answers:
+                investment = answers[self.visibility_investment_label]
                 break
 
         if investment is None:
             raise ValueError(
-                f"Could not find '{self.fuel_investment_label}' in participant.answer_accumulators. "
+                f"Could not find '{self.visibility_investment_label}' in participant.answer_accumulators. "
                 f"Current answer_accumulators: {participant.answer_accumulators}"
             )
 
         investment = int(investment)
 
-        current_fuel = int(participant.current_trial.vars["current_fuel"])
-        max_allowed = min(current_fuel, FORAGER_MAX_VISIBILITY_INVESTMENT)
+        current_coins = int(participant.current_trial.vars["current_coins"])
+        max_allowed = min(current_coins, FORAGER_MAX_VISIBILITY_INVESTMENT)
 
         if investment < 0 or investment > max_allowed:
             raise ValueError(
                 f"Invalid visibility investment {investment}; expected 0-{max_allowed}."
             )
 
-        remaining_fuel = current_fuel - investment
+        remaining_coins = current_coins - investment
 
         participant.current_trial.vars["visibility_investment"] = investment
-        participant.current_trial.vars["current_fuel"] = remaining_fuel
-        participant.var.set("forager_fuel", remaining_fuel)
+        participant.current_trial.vars["current_coins"] = remaining_coins
+        participant.var.set("forager_coins", remaining_coins)
 
         logger.info(
-            f"Saved visibility investment: investment={investment}, "
-            f"starting_fuel={current_fuel}, remaining_fuel={remaining_fuel}"
+            f"Saved visibility investment: investment={investment} coins, "
+            f"starting_coins={current_coins}, remaining_coins={remaining_coins}"
         )
 
     def get_visibility_stats(self, participant):
         trial_vars = participant.current_trial.vars
 
-        invested_fuel = int(trial_vars.get("visibility_investment", 0))
-        max_investment_fuel = int(FORAGER_MAX_VISIBILITY_INVESTMENT)
+        invested_coins = int(trial_vars.get("visibility_investment", 0))
+        max_investment_coins = int(FORAGER_MAX_VISIBILITY_INVESTMENT)
 
-        if max_investment_fuel <= 0:
+        if max_investment_coins <= 0:
             raise ValueError(
                 f"FORAGER_MAX_VISIBILITY_INVESTMENT must be positive, "
-                f"but got {max_investment_fuel}"
+                f"but got {max_investment_coins}"
             )
 
-        investment_percentage = invested_fuel / max_investment_fuel
+        investment_percentage = invested_coins / max_investment_coins
 
         visible_radius = int(
             self.max_visible_radius * investment_percentage + 0.5
@@ -547,8 +652,8 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
         visible_tiles = visible_side_length ** 2
 
         return {
-            "invested_fuel": invested_fuel,
-            "max_investment_fuel": max_investment_fuel,
+            "invested_coins": invested_coins,
+            "max_investment_coins": max_investment_coins,
             "investment_percentage": investment_percentage,
             "visible_radius": visible_radius,
             "visible_side_length": visible_side_length,
@@ -575,31 +680,14 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
         visible_radius = stats["visible_radius"]
         visible_side_length = stats["visible_side_length"]
         visible_tiles = stats["visible_tiles"]
-        invested_fuel = stats["invested_fuel"]
-
-        remaining_fuel = int(
-            participant.current_trial.vars["current_fuel"]
-        )
-
-        starting_fuel = int(
-            participant.current_trial.vars["starting_fuel"]
-        )
-
-        if starting_fuel <= 0:
-            raise ValueError(
-                f"starting_fuel must be positive, but got {starting_fuel}"
-            )
-
-        initial_fuel_percent = round(
-            remaining_fuel / starting_fuel * 100
-        )
+        invested_coins = stats["invested_coins"]
+        initial_fuel_percent = 100
 
         logger.info(
             f"Creating dynamic foraging page: "
             f"forager_id={forager_id}, "
             f"assigned_position={assigned_position}, "
-            f"invested_fuel={invested_fuel}/{starting_fuel}, "
-            f"remaining_fuel={remaining_fuel}/{starting_fuel}, "
+            f"invested_coins={invested_coins}, "
             f"initial_fuel_percent={initial_fuel_percent}, "
             f"visible_radius={visible_radius}, "
             f"visible_region={visible_side_length}x{visible_side_length}"
@@ -610,10 +698,10 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
             prompt=Markup(
                 f"""
                 <p>
-                    Visibility investment: <strong>{invested_fuel}</strong> fuel<br>
+                    Visibility investment: <strong>{invested_coins}</strong> coins<br>
                     Visible region: <strong>{visible_side_length} × {visible_side_length}</strong>
                     ({visible_tiles} tiles)<br>
-                    Movement fuel remaining: <strong>{initial_fuel_percent}%</strong>
+                    Movement fuel available: <strong>{initial_fuel_percent}%</strong>
                 </p>
                 """
             ),
@@ -637,10 +725,10 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
         stats = self.get_visibility_stats(participant)
         result = self.get_foraging_result(participant)
 
-        starting_fuel_units = int(
-            participant.current_trial.vars["starting_fuel"]
+        starting_coin_units = int(
+            participant.current_trial.vars["starting_coins"]
         )
-        invested_fuel_units = stats["invested_fuel"]
+        invested_coin_units = stats["invested_coins"]
 
         visibility_cost_percent = round(
             stats["investment_percentage"] * 100
@@ -658,12 +746,50 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
         steps_taken = result["steps_taken"]
         coins_collected = len(result["coins_foraged"])
         final_position = tuple(result["final_position"])
+        coins_after_investment = int(
+            participant.current_trial.vars["current_coins"]
+        )
+        commission_rate = float(self.definition.get("commission", 0))
+        tax_paid = int(coins_collected * commission_rate)
+        net_collected = coins_collected - tax_paid
+
+        if "forager_round_outcome" not in participant.current_trial.vars:
+            ending_coin_units = coins_after_investment + net_collected
+            outcome = {
+                "forager_id": forager_id,
+                "commission_rate": commission_rate,
+                "starting_coins": starting_coin_units,
+                "visibility_investment": invested_coin_units,
+                "coins_after_investment": coins_after_investment,
+                "coins_collected": coins_collected,
+                "tax_paid": tax_paid,
+                "net_collected": net_collected,
+                "ending_coins": ending_coin_units,
+                "steps_taken": steps_taken,
+                "final_position": list(final_position),
+                "visible_side_length": visible_side_length,
+            }
+            participant.current_trial.vars["forager_round_outcome"] = outcome
+            participant.current_trial.vars["coins_collected"] = coins_collected
+            participant.current_trial.vars["tax_paid"] = tax_paid
+            participant.current_trial.vars["net_collected"] = net_collected
+            participant.current_trial.vars["ending_coins"] = ending_coin_units
+            participant.var.set("forager_coins", ending_coin_units)
+        else:
+            outcome = participant.current_trial.vars["forager_round_outcome"]
+            tax_paid = int(outcome["tax_paid"])
+            net_collected = int(outcome["net_collected"])
+            ending_coin_units = int(outcome["ending_coins"])
 
         logger.info(
             f"Round summary: forager_id={forager_id}, "
             f"assigned_position={assigned_position}, "
-            f"invested_fuel={invested_fuel_units}/{starting_fuel_units}, "
-            f"final_fuel_percent={final_fuel_percent}, "
+            f"invested_coins={invested_coin_units}/{starting_coin_units}, "
+            f"commission_rate={commission_rate}, "
+            f"tax_paid={tax_paid}, "
+            f"net_collected={net_collected}, "
+            f"coins_after_investment={coins_after_investment}, "
+            f"ending_coins={ending_coin_units}, "
             f"steps_taken={steps_taken}, "
             f"coins_collected={coins_collected}, "
             f"final_position={final_position}"
@@ -675,8 +801,13 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
                 assigned_position=assigned_position,
                 visible_side_length=visible_side_length,
                 visibility_cost_percent=visibility_cost_percent,
-                invested_fuel_units=invested_fuel_units,
-                starting_fuel_units=starting_fuel_units,
+                invested_coin_units=invested_coin_units,
+                starting_coin_units=starting_coin_units,
+                coins_after_investment=coins_after_investment,
+                commission_rate=commission_rate,
+                tax_paid=tax_paid,
+                net_collected=net_collected,
+                ending_coin_units=ending_coin_units,
                 initial_movement_fuel_percent=initial_movement_fuel_percent,
                 movement_fuel_spent_percent=movement_fuel_spent_percent,
                 final_fuel_percent=final_fuel_percent,
@@ -815,12 +946,9 @@ class Exp(psynet.experiment.Experiment):
         CodeBlock(
             lambda participant: participant.var.set(
                 "participant_group",
-                # RNG.choice(POWER_ROLES),
-                "forager",
+                RNG.choice(POWER_ROLES),
             )
         ),
         # Start the game with trial maker
         get_trial_maker()
     )
-
-

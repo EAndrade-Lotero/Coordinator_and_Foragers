@@ -49,21 +49,30 @@
 
     <hr>
 
-    <h3>Fuel Use</h3>
+    <h3>Visibility Investment</h3>
+
+    <p>
+        <strong>Starting coins:</strong>
+        {{ config.starting_coin_units }}
+    </p>
+
+    <p>
+        <strong>Coins spent on visibility:</strong>
+        {{ config.visibility_cost_percent }}%
+        ({{ config.invested_coin_units }} / {{ config.starting_coin_units }} coins)
+    </p>
+
+    <p>
+        <strong>Coins after investment:</strong>
+        {{ config.coins_after_investment }}
+    </p>
+
+    <hr>
+
+    <h3>Movement Fuel</h3>
 
     <p>
         <strong>Starting fuel:</strong>
-        100%
-    </p>
-
-    <p>
-        <strong>Spent on visibility:</strong>
-        {{ config.visibility_cost_percent }}%
-        ({{ config.invested_fuel_units }} / {{ config.starting_fuel_units }} investment units)
-    </p>
-
-    <p>
-        <strong>Fuel available for movement:</strong>
         {{ config.initial_movement_fuel_percent }}%
     </p>
 
@@ -89,6 +98,26 @@
     <p>
         <strong>Coins collected:</strong>
         {{ config.coins_collected }}
+    </p>
+
+    <p>
+        <strong>Tax rate:</strong>
+        {{ config.commission_rate * 100 }}%
+    </p>
+
+    <p>
+        <strong>Tax paid:</strong>
+        {{ config.tax_paid }} coins
+    </p>
+
+    <p>
+        <strong>Net coins collected:</strong>
+        {{ config.net_collected }}
+    </p>
+
+    <p>
+        <strong>Total coins now:</strong>
+        {{ config.ending_coin_units }}
     </p>
 
     <p>
