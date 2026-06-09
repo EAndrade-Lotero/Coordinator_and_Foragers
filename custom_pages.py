@@ -85,6 +85,62 @@ class SliderSettingPage(ModularPage):
         return None
 
 
+class CoinInvestmentPage(ModularPage):
+    def __init__(
+            self,
+            label: str,
+            current_coins: int,
+            max_investment: int,
+            time_estimate: float,
+    ) -> None:
+        self.current_coins = int(current_coins)
+        self.max_investment = int(max_investment)
+        self.allowed_max = min(self.current_coins, self.max_investment)
+
+        super().__init__(
+            label=label,
+            prompt=Prompt(
+                text=Markup(
+                    f"""
+                    <p>Your current coins are <strong>{self.current_coins}</strong>.</p>
+                    <p>Choose how many coins to invest in visibility for this round.</p>
+                    """
+                ),
+            ),
+            control=CustomSliderControl(
+                start_value=0,
+                min_value=0,
+                max_value=self.allowed_max,
+                n_steps=max(1, self.allowed_max),
+                right_label="coins",
+            ),
+            time_estimate=time_estimate
+        )
+
+    def format_answer(self, raw_answer, **kwargs) -> Union[int, str]:
+        try:
+            investment = int(float(raw_answer))
+            if investment < 0:
+                return "INVALID_RESPONSE"
+            if investment > self.current_coins:
+                return "INVALID_RESPONSE"
+            if investment > self.max_investment:
+                return "INVALID_RESPONSE"
+            return investment
+        except (ValueError, TypeError):
+            return "INVALID_RESPONSE"
+
+    def validate(self, response, **kwargs) -> Union[FailedValidation, None]:
+        if response.answer == "INVALID_RESPONSE":
+            return FailedValidation(
+                f"Investment must be between 0 and {self.allowed_max} coins."
+            )
+        return None
+
+
+FuelInvestmentPage = CoinInvestmentPage
+
+
 class SatisfactionPage(ModularPage):
 
     def __init__(self) -> None:
