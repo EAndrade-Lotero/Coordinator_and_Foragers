@@ -222,12 +222,12 @@ class CustomPage(ModularPage):
         # Initialize the modular page
         super().__init__(
             label=label,
-            prompt=CustomPrompt(
-                timeout=timeout,
-                timeout_answer=timeout_answer,
-                text="Please drag the icon you prefer on the right rectangle:",
-            ),
-            # prompt="Please drag the icon you prefer on the right rectangle:",
+            # prompt=CustomPrompt(
+            #     timeout=timeout,
+            #     timeout_answer=timeout_answer,
+            #     text="Please drag the icon you prefer on the right rectangle:",
+            # ),
+            prompt="Please drag the icon you prefer on the right rectangle:",
             control=CustomControl(),
             time_estimate=time_estimate,
             save_answer=label,
