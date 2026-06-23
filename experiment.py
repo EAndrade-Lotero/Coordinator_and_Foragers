@@ -15,7 +15,7 @@ from psynet.timeline import (
     join,
     PageMaker,
 )
-from psynet.page import InfoPage
+from psynet.page import InfoPage, UnityPage
 from psynet.modular_page import (
     ModularPage,
     PushButtonControl,
@@ -283,6 +283,38 @@ class CustomPage(ModularPage):
         return positions
 
 
+class UnityTestPage(UnityPage):  # derived from UnityQuestionPage
+    def __init__(
+        self,
+        data: str,
+        time_estimate: int,
+    ):
+        super().__init__(
+            title="Unity test",
+            resources="/static",
+            contents=data,  # json.dumps(contents),
+            debug=False,
+            time_estimate=time_estimate,
+            session_id="1",  # customize it -- trigger for unity to do stuff ; also can use the type
+            game_container_width="960px",
+            game_container_height="600px",
+            label="unity_test",
+        )
+
+    def format_answer(self, raw_answer, **kwargs):
+        logger.info(f"Unity raw answer: {raw_answer}")
+        return raw_answer
+
+    def metadata(self, **kwargs):
+        # UnityPage.metadata() sets time_taken=None, which overwrites the client's value in
+        # combined_metadata = {**metadata, **extra_metadata}. Use Unity's value or 0.0.
+        out = super().metadata(**kwargs)
+        client = kwargs.get("metadata") or {}
+        tt = client.get("time_taken")
+        out["time_taken"] = 0.0 if tt is None else tt
+        logger.info(f"time_taken: {out['time_taken']}")
+        return out
+
 ##########################################################################################
 # Node
 ##########################################################################################
@@ -482,21 +514,23 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
         )
 
     def get_foraging_result(self, participant):
-        for answers in reversed(participant.answer_accumulators):
-            if "foraging" in answers:
-                result = answers["foraging"]
+        result = participant.answer
+        # for answers in reversed(participant.answer_accumulators):
+        #     if "foraging" in answers:
+        #         result = answers["foraging"]
 
-                if not isinstance(result, dict):
-                    raise ValueError(
-                        f"Expected foraging result to be a dict, but got: {result}"
-                    )
+        #         if not isinstance(result, dict):
+        #             raise ValueError(
+        #                 f"Expected foraging result to be a dict, but got: {result}"ß
+        #             )
 
-                return result
+        #         return result
 
-        raise ValueError(
-            "Could not find 'foraging' result in participant.answer_accumulators. "
-            f"Current answer_accumulators: {participant.answer_accumulators}"
-        )
+        # raise ValueError(
+        #     "Could not find 'foraging' result in participant.answer_accumulators. "
+        #     f"Current answer_accumulators: {participant.answer_accumulators}"
+        # )
+        return result
 
     def get_forager_id(self):
         if "forager_id" in self.vars:
@@ -693,28 +727,58 @@ class ForagerTrial(RateTrialMixin, ImitationChainTrial):
             f"visible_region={visible_side_length}x{visible_side_length}"
         )
 
-        return ModularPage(
-            label="foraging",
-            prompt=Markup(
-                f"""
-                <p>
-                    Visibility investment: <strong>{invested_coins}</strong> coins<br>
-                    Visible region: <strong>{visible_side_length} × {visible_side_length}</strong>
-                    ({visible_tiles} tiles)<br>
-                    Movement fuel available: <strong>{initial_fuel_percent}%</strong>
-                </p>
-                """
+        return[
+            UnityTestPage(
+                data=self.get_foraging_data(
+                    coins=self.coins,
+                    starting_location=assigned_position,
+                    initial_fuel_percentage=invested_coins / 10 * 100, # <--- TO BE CHANGED
+                ),
+                time_estimate=10,
             ),
-            control=ForagingControl(
-                position=assigned_position,
-                visible_radius=visible_radius,
-                initial_fuel_percent=initial_fuel_percent,
-                coins=self.coins,
-                max_gear=3,
-                context=self.context,
+            PageMaker(
+                lambda participant: InfoPage(
+                    content=Markup(
+                        f"<p>Score: {participant.answer.get('score') if participant.answer else None}</p>"
+                        "<br>"
+                        f"<p>Coins: {participant.answer.get('coins') if participant.answer else None}</p>"
+                    ),
+                    time_estimate=10,
+                ),
+                time_estimate=10,
             ),
-            time_estimate=self.time_estimate,
-        )
+        ]             
+    
+    def get_foraging_data(self, coins, starting_location, initial_fuel_percentage):
+        data = {
+            "coins": str(coins),
+            "starting_location": str(list(starting_location)),
+            "initial_fuel_percentage": str(initial_fuel_percentage),
+        }
+        logger.info(f"Foraging data: {data}")
+        return data
+        # return ModularPage(
+        #     label="foraging",
+        #     prompt=Markup(
+        #         f"""
+        #         <p>
+        #             Visibility investment: <strong>{invested_coins}</strong> coins<br>
+        #             Visible region: <strong>{visible_side_length} × {visible_side_length}</strong>
+        #             ({visible_tiles} tiles)<br>
+        #             Movement fuel available: <strong>{initial_fuel_percent}%</strong>
+        #         </p>
+        #         """
+        #     ),
+        #     control=ForagingControl(
+        #         position=assigned_position,
+        #         visible_radius=visible_radius,
+        #         initial_fuel_percent=initial_fuel_percent,
+        #         coins=self.coins,
+        #         max_gear=3,
+        #         context=self.context,
+        #     ),
+        #     time_estimate=self.time_estimate,
+        # )
 
     def make_round_summary_page(self, participant):
         forager_id, assigned_positions, _ = (
