@@ -778,7 +778,9 @@ class WealthTracker:
         if isinstance(overhead, tuple):
             overhead = overhead[0]
         assert isinstance(overhead, float), f"Error: Expected overhead of type float, got {type(overhead)} --- {overhead=}"
-        coordinator_reward = overhead * self.n_coins + int(COORDINATOR_ENDOWMENT - investment * COORDINATOR_ENDOWMENT)
+        coordinator_reward = overhead * self.n_coins + int(
+            COORDINATOR_INITIAL_ENDOWMENT - investment * COORDINATOR_INITIAL_ENDOWMENT
+        )
         self.coordinator_reward = int(coordinator_reward)
 
     def get_coordinator_reward(self) -> float:
@@ -854,7 +856,7 @@ class RewardProcessing:
         reward_text += f"<p>How was your score obtained?</p>"
 
         if trial_type.startswith("coordinator"):
-            remaining = COORDINATOR_ENDOWMENT - int(investment * COORDINATOR_ENDOWMENT)
+            remaining = COORDINATOR_INITIAL_ENDOWMENT - int(investment * COORDINATOR_INITIAL_ENDOWMENT)
             reward_text += f"""
         <br>
         <p>
